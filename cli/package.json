@@ -1,0 +1,37 @@
+{
+  "name": "wasm4-fc-pico-cli",
+  "version": "1.0.0",
+  "description": "CLI for WASM-4 game development on FC PICO",
+  "main": "cli.js",
+  "bin": {
+    "wfc": "cli.js"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "wasm4",
+    "famicom",
+    "fc-pico",
+    "retro",
+    "game",
+    "wasm"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "commander": "^8.3.0",
+    "express": "^4.18.2",
+    "glob": "^8.1.0",
+    "mustache": "^4.2.0",
+    "node-watch": "^0.7.4",
+    "open": "^8.4.2",
+    "pngjs": "^6.0.0",
+    "recursive-copy": "^2.0.14",
+    "ws": "^8.14.2"
+  },
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}

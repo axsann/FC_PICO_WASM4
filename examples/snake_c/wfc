@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# ============================================================
+# wfc - FC PICO WASM-4 CLI wrapper
+# ============================================================
+# Project: C (256x240)
+# ============================================================
+# Commands:
+
+#   make          - Build the game
+#   make upload   - Build and upload to FC PICO
+#   make clean    - Clean build artifacts
+#   ./wfc watch  - Watch for changes and auto-rebuild
+#   ./wfc --help - Show all wfc commands
+# ============================================================
+# NOTE: If you move this project folder, update the path below!
+# このプロジェクトを移動したら、下のパスを更新してください！
+# ============================================================
+CLI_PATH="../../cli/cli.js"
+# ============================================================
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+node "$SCRIPT_DIR/$CLI_PATH" "$@"

@@ -1,0 +1,9 @@
+[project]
+name = "fc-pico-wasm4-tools"
+version = "0.1.0"
+description = "FC PICO WASM-4 development tools"
+requires-python = ">=3.10"
+dependencies = [
+    "pillow>=10.0.0",
+    "pyserial>=3.5",
+]

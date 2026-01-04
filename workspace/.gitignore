@@ -1,0 +1,6 @@
+# Ignore all user projects except this file and fp script
+*
+!.gitignore
+!.gitkeep
+!fp
+!README.md

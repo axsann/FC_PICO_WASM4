@@ -1,0 +1,22 @@
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-A", "dead_code",
+
+    # Import memory from WASM-4
+    "-C", "link-arg=--import-memory",
+    "-C", "link-arg=--initial-memory=131072",
+    "-C", "link-arg=--max-memory=131072",
+
+    # FC PICO Famicom mode (256x240) requires global_base >= 16384
+    # Framebuffer: 0x00A0 + 15360 bytes = ends at 15520
+    # Without this, globals/stack will overlap framebuffer and corrupt display
+    "-C", "link-arg=--global-base=16384",
+
+    # Stack size (8192 bytes)
+    # NOTE: Rust forces --stack-first for wasm32, so stack buffers overlap framebuffer.
+    # Use static buffers instead of stack-allocated arrays in draw functions.
+    "-C", "link-arg=-zstack-size=8192",
+]

@@ -1,0 +1,17 @@
+{
+  "name": "snake_as",
+  "version": "1.0.0",
+  "description": "FC PICO WASM-4 game",
+  "scripts": {
+    "build": "npx asc src/main.ts --target release -o build/cart.wasm",
+    "build:debug": "npx asc src/main.ts --target debug -o build/cart.wasm",
+    "start": "node wfc.js watch",
+    "watch": "node wfc.js watch",
+    "pico": "node pico.js pico",
+    "compile": "node pico.js compile",
+    "upload": "node pico.js upload"
+  },
+  "devDependencies": {
+    "assemblyscript": "^0.27.0"
+  }
+}

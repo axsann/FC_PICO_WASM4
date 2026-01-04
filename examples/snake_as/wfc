@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# ============================================================
+# wfc - FC PICO WASM-4 CLI wrapper
+# ============================================================
+# Project: AssemblyScript (256x240)
+# ============================================================
+# Commands:
+
+#   npm install       - Install dependencies (first time only)
+#   npm run build     - Build the game
+#   npm run upload    - Build and upload to FC PICO
+#   npm start         - Start dev server with hot reload
+#   ./wfc watch      - Watch for changes and auto-rebuild
+#   ./wfc --help - Show all wfc commands
+# ============================================================
+# NOTE: If you move this project folder, update the path below!
+# このプロジェクトを移動したら、下のパスを更新してください！
+# ============================================================
+CLI_PATH="../../cli/cli.js"
+# ============================================================
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+node "$SCRIPT_DIR/$CLI_PATH" "$@"

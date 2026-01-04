@@ -1,0 +1,6 @@
+target/
+Cargo.lock
+build/
+cart.c
+cart.h
+wasm4_game.h

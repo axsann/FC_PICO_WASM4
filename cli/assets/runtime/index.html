@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FC PICO - {{CART_NAME}}</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body {
+            height: 100%;
+            background: #1a1a2e;
+            overflow: hidden;
+        }
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Courier New', monospace;
+            color: #eee;
+        }
+        #container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+        }
+        #header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            color: #86c06c;
+            font-size: 14px;
+        }
+        #header .logo {
+            font-weight: bold;
+            color: #e0f8cf;
+        }
+        #canvas-wrapper {
+            border: 4px solid #333;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+        }
+        #game-canvas {
+            display: block;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        #controls {
+            display: flex;
+            gap: 20px;
+            font-size: 12px;
+            color: #888;
+        }
+        .key {
+            display: inline-block;
+            padding: 2px 6px;
+            background: #333;
+            border-radius: 3px;
+            color: #ddd;
+            margin: 0 2px;
+        }
+        #apu-toggle {
+            padding: 4px 10px;
+            background: #2a5a2a;
+            border: 1px solid #4a8a4a;
+            border-radius: 4px;
+            color: #8f8;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 12px;
+        }
+        #apu-toggle:hover {
+            background: #3a6a3a;
+        }
+        #apu-toggle.fallback {
+            background: #5a4a2a;
+            border-color: #8a7a4a;
+            color: #fc8;
+        }
+        #status {
+            font-size: 12px;
+            color: #666;
+        }
+        #error {
+            display: none;
+            color: #ff6b6b;
+            background: #2a1a1a;
+            padding: 20px;
+            border-radius: 8px;
+            max-width: 400px;
+            text-align: center;
+        }
+        #fps {
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div id="header">
+            <span class="logo">FC PICO</span>
+            <span>{{CART_NAME}}</span>
+        </div>
+        <div id="canvas-wrapper">
+            <canvas id="game-canvas" width="160" height="160"></canvas>
+        </div>
+        <div id="controls">
+            <span><span class="key">Arrow Keys</span> Move</span>
+            <span><span class="key">A</span>/<span class="key">X</span> Button 1</span>
+            <span><span class="key">B</span>/<span class="key">Z</span> Button 2</span>
+            <span><span class="key">Enter</span> Pause</span>
+            <span><span class="key">R</span> Reset</span>
+            <button id="apu-toggle" onclick="toggleApuMode()">APU: NES</button>
+        </div>
+        <div id="status">Click to start</div>
+        <div id="error"></div>
+    </div>
+    <div id="fps"></div>
+
+    <script src="/gl3d.js"></script>
+    <script src="/nsf-player.js"></script>
+    <script src="/runtime.js"></script>
+    <script>
+        const SCALE = 3;
+        const canvas = document.getElementById('game-canvas');
+        const status = document.getElementById('status');
+        const errorDiv = document.getElementById('error');
+        const fpsDiv = document.getElementById('fps');
+
+        function updateCanvasSize(width, height) {
+            canvas.width = width;
+            canvas.height = height;
+            canvas.style.width = (width * SCALE) + 'px';
+            canvas.style.height = (height * SCALE) + 'px';
+        }
+
+        // Default to standard WASM-4 size, will be updated after load
+        updateCanvasSize(160, 160);
+
+        let runtime = null;
+        let running = false;
+        let animationId = null;
+        let lastTime = 0;
+        let frameCount = 0;
+        let fpsTime = 0;
+
+        // Key state
+        const keyState = {};
+        const keyMap = {
+            'ArrowUp': BUTTON_UP,
+            'ArrowDown': BUTTON_DOWN,
+            'ArrowLeft': BUTTON_LEFT,
+            'ArrowRight': BUTTON_RIGHT,
+            'KeyX': BUTTON_1,
+            'KeyA': BUTTON_1,  // FC A button
+            'KeyZ': BUTTON_2,
+            'KeyB': BUTTON_2,  // FC B button
+            'Space': BUTTON_1,
+        };
+
+        // Mouse state
+        let mouseX = 0;
+        let mouseY = 0;
+        let mouseButtons = 0;
+
+        function updateGamepad() {
+            let buttons = 0;
+            for (const [key, btn] of Object.entries(keyMap)) {
+                if (keyState[key]) buttons |= btn;
+            }
+            if (runtime) {
+                runtime.setGamepad(0, buttons);
+            }
+        }
+
+        function updateMouse() {
+            if (runtime) {
+                runtime.setMouse(mouseX, mouseY, mouseButtons);
+            }
+        }
+
+        function onMouseEvent(e) {
+            if (!runtime) return;
+            const bounds = canvas.getBoundingClientRect();
+            mouseX = Math.floor(runtime.width * (e.clientX - bounds.left) / bounds.width);
+            mouseY = Math.floor(runtime.height * (e.clientY - bounds.top) / bounds.height);
+            mouseButtons = e.buttons & 0b111;
+            updateMouse();
+        }
+
+        canvas.addEventListener('pointerdown', onMouseEvent);
+        canvas.addEventListener('pointerup', onMouseEvent);
+        canvas.addEventListener('pointermove', onMouseEvent);
+        canvas.addEventListener('pointerleave', () => {
+            mouseX = 0x7fff;
+            mouseY = 0x7fff;
+            mouseButtons = 0;
+            updateMouse();
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (keyMap[e.code]) {
+                e.preventDefault();
+                keyState[e.code] = true;
+                updateGamepad();
+            }
+            if (e.code === 'KeyR') {
+                // Full reset: reload WASM to reset all game state
+                if (running) {
+                    running = false;
+                    if (animationId) {
+                        cancelAnimationFrame(animationId);
+                    }
+                }
+                startGame();
+            }
+            if (e.code === 'Enter') {
+                // Toggle pause
+                if (runtime) {
+                    runtime.togglePause();
+                }
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (keyMap[e.code]) {
+                keyState[e.code] = false;
+                updateGamepad();
+            }
+        });
+
+        function gameLoop(time) {
+            if (!running) return;
+
+            // Target 60 FPS
+            const delta = time - lastTime;
+            if (delta >= 16.666) {
+                lastTime = time - (delta % 16.666);
+
+                try {
+                    runtime.update();
+                } catch (err) {
+                    // Error already handled by bluescreenOnError, just continue rendering
+                    console.error('Game crashed:', err);
+                }
+                runtime.render();
+
+                frameCount++;
+                if (time - fpsTime >= 1000) {
+                    fpsDiv.textContent = `${frameCount} FPS`;
+                    frameCount = 0;
+                    fpsTime = time;
+                }
+            }
+
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        async function startGame() {
+            try {
+                status.textContent = 'Loading...';
+
+                const response = await fetch('/cart.wasm');
+                if (!response.ok) {
+                    throw new Error(`Failed to load cart.wasm: ${response.status}`);
+                }
+                const wasmBuffer = await response.arrayBuffer();
+
+                runtime = new Runtime(canvas, '{{DISK_NAME}}');
+                await runtime.load(new Uint8Array(wasmBuffer));
+
+                // Update canvas size based on detected mode
+                updateCanvasSize(runtime.width, runtime.height);
+                status.textContent = runtime.famicomMode ? 'Famicom Mode (256x240)' : 'WASM-4 Mode (160x160)';
+
+                try {
+                    runtime.start();
+                } catch (err) {
+                    // Error handled by bluescreenOnError, continue to show bluescreen
+                    console.error('Start crashed:', err);
+                }
+                running = true;
+
+                lastTime = performance.now();
+                fpsTime = lastTime;
+                animationId = requestAnimationFrame(gameLoop);
+
+            } catch (err) {
+                console.error(err);
+                errorDiv.style.display = 'block';
+                errorDiv.textContent = err.message;
+                status.textContent = 'Error';
+            }
+        }
+
+        // Auto-start on first interaction (for audio)
+        let audioUnlocked = false;
+        async function handleAudioUnlock() {
+            if (audioUnlocked) return;
+            audioUnlocked = true;
+            if (runtime) {
+                await runtime.unlockAudio();
+                console.log('Audio unlocked');
+            }
+        }
+
+        document.addEventListener('click', handleAudioUnlock);
+        document.addEventListener('keydown', handleAudioUnlock);
+
+        // Toggle between NES APU and fallback oscillator mode
+        function toggleApuMode() {
+            if (!runtime) return;
+            runtime.useNesApu = !runtime.useNesApu;
+            const btn = document.getElementById('apu-toggle');
+            if (runtime.useNesApu) {
+                btn.textContent = 'APU: NES';
+                btn.classList.remove('fallback');
+            } else {
+                btn.textContent = 'APU: Basic';
+                btn.classList.add('fallback');
+            }
+            console.log('APU mode:', runtime.useNesApu ? 'NES APU' : 'Basic Oscillator');
+        }
+
+        // WebSocket for hot reload
+        const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProtocol}//${location.host}`);
+        ws.onmessage = (e) => {
+            if (e.data === 'reload') {
+                location.reload();
+            } else if (e.data === 'hotswap') {
+                // Hot swap: reload just the WASM
+                if (running) {
+                    running = false;
+                    cancelAnimationFrame(animationId);
+                }
+                startGame();
+            }
+        };
+        ws.onclose = () => {
+            console.log('WebSocket closed, reload page manually');
+        };
+
+        // Start immediately (will wait for click for audio)
+        startGame();
+    </script>
+</body>
+</html>
