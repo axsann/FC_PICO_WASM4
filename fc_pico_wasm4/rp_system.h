@@ -215,9 +215,11 @@ public:
 
 	// APU コマンド関数
 	void queueApuWrite(uint8_t reg, uint8_t value);
-	void sendApuCommands();
-	void resetApuWriteFlags();  // Reset write flags at start of each frame
-	void resetApuState();       // Reset APU state for new track
+	void sendApuCommands();        // Full APU update (0xAx)
+	void sendApuSilence();         // Quick silence (0xC0)
+	void sendApuPerChannel(uint8_t channel, bool writeReg3);  // Per-channel update (0xBx)
+	void resetApuWriteFlags();     // Reset write flags at start of each frame
+	void resetApuState();          // Reset APU state for new track
 
 	void setKeyData( uint8_t key ) { m_key_imp = key; }
 	void setKeyUpdate();

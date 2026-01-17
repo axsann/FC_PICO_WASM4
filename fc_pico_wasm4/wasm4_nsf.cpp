@@ -97,6 +97,104 @@ static struct {
 // These are captured when the 6502 writes to APU and can be read by games
 static uint8_t apuRegs[24];
 
+// ============================================================================
+// Software Sweep Emulation
+// ============================================================================
+// NES APU sweep: 120Hz で更新 (60fps では2フレームに1回)
+// $4001/$4005: EPPP NSSS
+//   E = Enable, P = Period (divider), N = Negate, S = Shift
+// new_period = period + (period >> shift) * (negate ? -1 : 1)
+// Pulse1: negate uses one's complement (period - (period >> shift) - 1)
+// Pulse2: negate uses two's complement (period - (period >> shift))
+
+struct SweepState {
+    bool enabled;
+    uint8_t period;      // Divider period (0-7)
+    bool negate;
+    uint8_t shift;       // Shift amount (0-7)
+    uint8_t divider;     // Current divider counter
+    uint16_t targetPeriod;  // Calculated target period (for muting check)
+    bool reload;         // Reload flag
+};
+
+static SweepState sweep[2];  // [0] = Pulse1, [1] = Pulse2
+static uint8_t sweepFrameCounter = 0;  // For 120Hz timing (toggle every frame)
+
+// Calculate target period for sweep
+static uint16_t calcSweepTarget(int ch, uint16_t currentPeriod) {
+    uint16_t delta = currentPeriod >> sweep[ch].shift;
+    if (sweep[ch].negate) {
+        if (ch == 0) {
+            // Pulse1: one's complement (subtract delta + 1)
+            return (delta > currentPeriod) ? 0 : currentPeriod - delta - 1;
+        } else {
+            // Pulse2: two's complement (subtract delta)
+            return (delta > currentPeriod) ? 0 : currentPeriod - delta;
+        }
+    } else {
+        return currentPeriod + delta;
+    }
+}
+
+// Check if channel should be muted by sweep
+static bool isSweepMuting(int ch, uint16_t currentPeriod) {
+    // Mute if period < 8 or target period > 0x7FF
+    if (currentPeriod < 8) return true;
+    uint16_t target = calcSweepTarget(ch, currentPeriod);
+    return target > 0x7FF;
+}
+
+// Update sweep for one channel (called at 120Hz)
+static void updateSweepChannel(int ch) {
+    uint8_t periodReg = (ch == 0) ? 2 : 6;  // $4002 or $4006
+    uint8_t periodHiReg = (ch == 0) ? 3 : 7;  // $4003 or $4007
+
+    uint16_t currentPeriod = apuRegs[periodReg] | ((apuRegs[periodHiReg] & 0x07) << 8);
+
+    // Reload divider if flag set
+    if (sweep[ch].reload) {
+        if (sweep[ch].divider == 0 && sweep[ch].enabled && sweep[ch].shift > 0) {
+            // Clock sweep
+            if (!isSweepMuting(ch, currentPeriod)) {
+                uint16_t newPeriod = calcSweepTarget(ch, currentPeriod);
+                if (newPeriod <= 0x7FF) {
+                    // Update period registers
+                    apuRegs[periodReg] = newPeriod & 0xFF;
+                    apuRegs[periodHiReg] = (apuRegs[periodHiReg] & 0xF8) | ((newPeriod >> 8) & 0x07);
+                    // Queue the write to FC
+                    sys.queueApuWrite(periodReg, apuRegs[periodReg]);
+                    // Note: Don't write periodHiReg to avoid phase reset
+                }
+            }
+        }
+        sweep[ch].divider = sweep[ch].period;
+        sweep[ch].reload = false;
+    } else if (sweep[ch].divider > 0) {
+        sweep[ch].divider--;
+    } else {
+        // Divider clocked to 0
+        sweep[ch].divider = sweep[ch].period;
+        if (sweep[ch].enabled && sweep[ch].shift > 0 && !isSweepMuting(ch, currentPeriod)) {
+            uint16_t newPeriod = calcSweepTarget(ch, currentPeriod);
+            if (newPeriod <= 0x7FF) {
+                apuRegs[periodReg] = newPeriod & 0xFF;
+                apuRegs[periodHiReg] = (apuRegs[periodHiReg] & 0xF8) | ((newPeriod >> 8) & 0x07);
+                sys.queueApuWrite(periodReg, apuRegs[periodReg]);
+            }
+        }
+    }
+}
+
+// Update sweep for both channels (called every frame at 60Hz)
+static void updateSweep() {
+    // NES sweep runs at 120Hz, so we update every other frame
+    sweepFrameCounter++;
+    if (sweepFrameCounter & 1) {
+        updateSweepChannel(0);  // Pulse 1
+        updateSweepChannel(1);  // Pulse 2
+    }
+}
+
 // Debug: Set to 1 to enable APU register logging
 #define NSF_DEBUG_APU 1
 static uint32_t debugFrameCount = 0;
@@ -136,6 +234,18 @@ static void memWrite(uint16_t addr, uint8_t value) {
         // The mask is reset at the start of each frame in w4_nsfUpdate(),
         // and set when queueApuWrite() is called with these registers.
         uint8_t reg = addr - 0x4000;
+
+        // Sweep register writes: parse parameters for software emulation
+        // $4001 (Pulse1) / $4005 (Pulse2): EPPP NSSS
+        if (reg == 0x01 || reg == 0x05) {
+            int ch = (reg == 0x01) ? 0 : 1;
+            sweep[ch].enabled = (value & 0x80) != 0;
+            sweep[ch].period = (value >> 4) & 0x07;
+            sweep[ch].negate = (value & 0x08) != 0;
+            sweep[ch].shift = value & 0x07;
+            sweep[ch].reload = true;  // Side effect: set reload flag
+        }
+
         sys.queueApuWrite(reg, value);
         // Also store in local buffer for visualizer
         apuRegs[reg] = value;
@@ -721,6 +831,10 @@ void w4_nsfPlay(uint32_t track) {
     // Clear local APU register buffer
     memset(apuRegs, 0, sizeof(apuRegs));
 
+    // Reset software sweep state
+    memset(sweep, 0, sizeof(sweep));
+    sweepFrameCounter = 0;
+
     // Set up INIT call
     // A = track number (0-based), X = PAL/NTSC (0 = NTSC)
     cpu.A = track;
@@ -819,6 +933,9 @@ void w4_nsfUpdate(void) {
 
     // Run PLAY (limit cycles)
     cpu_run(30000);
+
+    // Software sweep emulation (runs at 120Hz, updates every other frame)
+    updateSweep();
 
 #if NSF_DEBUG_APU
     // Log APU registers every 60 frames (1 second)

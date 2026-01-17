@@ -274,19 +274,73 @@ void rp_system::playSE( uint8_t seno ) {
 //=================================================
 //		APU コマンド関連
 //=================================================
+//
+// APU コマンドプロトコル (FC_COM_BUF $40-$4F)
+//
+// 【マジックバイト構造】
+// 誤検出を防ぐため、$40 と $41 の両方で検証を行う。
+//
+// ■ Full APU Update (0xAx)
+//   $40 = 0xA0 | writeMask
+//         上位ニブル 0xA: Full APU コマンド識別
+//         下位ニブル: 書き込みマスク
+//           bit 0: $4003 (Pulse1 Freq Hi) を書き込む
+//           bit 1: $4007 (Pulse2 Freq Hi) を書き込む
+//           bit 2: $400B (Triangle Freq Hi) を書き込む
+//           bit 3: $400F (Noise Length) を書き込む
+//   $41 = 0x40 | ($400C & 0x3F)
+//         上位2ビット = 01: APU コマンド検証
+//         下位6ビット = Noise Volume ($400C は上位2ビットが常に0)
+//   $42-$4F = APU レジスタデータ
+//
+//   判定: ($40 & 0xF0) == 0xA0 && ($41 & 0xC0) == 0x40
+//
+// ■ Per-Channel Update (0xBx)
+//   $40 = 0xB0 | channel (0=Pulse1, 1=Pulse2, 2=Triangle, 3=Noise)
+//   $41 = 0x50 | flags
+//         上位4ビット = 0101: Per-Channel コマンド検証
+//         下位4ビット = flags (bit 0: Reg3 書き込み)
+//   $42 = Reg0 (Duty/Vol or Linear Counter)
+//   $43 = Reg1 (Sweep or unused)
+//   $44 = Reg2 (Freq Lo or Mode/Period)
+//   $45 = Reg3 (Freq Hi or Length)
+//
+//   判定: ($40 & 0xF0) == 0xB0 && ($41 & 0xF0) == 0x50
+//
+// ■ Quick Silence (0xC0)
+//   $40 = 0xC0
+//   $41 = 0x60: Silence コマンド検証
+//
+//   判定: $40 == 0xC0 && $41 == 0x60
+//
+// 【通常コマンドとの区別】
+// - 通常コマンド: $41 = 0xFC (PF_MAGIC_NO)
+// - APU コマンド: $41 = 0x40-0x7F (Full), 0x50-0x5F (PerCh), 0x60 (Silence)
+// → 0xFC と 0x40-0x7F は重複しないため確実に区別可能
+//
+
+// APU コマンドマジック定数
+#define APU_MAGIC_FULL      0xA0  // Full APU Update
+#define APU_MAGIC_PERCHAN   0xB0  // Per-Channel Update
+#define APU_MAGIC_SILENCE   0xC0  // Quick Silence
+
+#define APU_CHECK_FULL      0x40  // Full: 上位2ビット = 01
+#define APU_CHECK_PERCHAN   0x50  // PerCh: 上位4ビット = 0101
+#define APU_CHECK_SILENCE   0x60  // Silence: 固定値
 
 void rp_system::queueApuWrite(uint8_t reg, uint8_t value) {
 	if (reg >= APU_REG_COUNT) return;
-	m_apuRegLatest[reg] = value;
 
-	// 位相リセット対象レジスタの書き込みマスクをセット
-	// NSF が実際に書き込んだフレームのみ FC に送信するため
+	// 位相リセット対象レジスタ: 書き込みがあったことを記録
+	// 値の比較は sendApuCommands() で行う (連続書き込み vs 新規書き込みの判定)
 	switch (reg) {
-		case 0x03: m_apuWriteMask |= 0x01; break;  // $4003
-		case 0x07: m_apuWriteMask |= 0x02; break;  // $4007
-		case 0x0B: m_apuWriteMask |= 0x04; break;  // $400B
-		case 0x0F: m_apuWriteMask |= 0x08; break;  // $400F
+		case 0x03: m_apuWriteMask |= 0x01; break;
+		case 0x07: m_apuWriteMask |= 0x02; break;
+		case 0x0B: m_apuWriteMask |= 0x04; break;
+		case 0x0F: m_apuWriteMask |= 0x08; break;
 	}
+
+	m_apuRegLatest[reg] = value;
 }
 
 void rp_system::resetApuWriteFlags() {
@@ -303,6 +357,55 @@ void rp_system::resetApuState() {
 	memset(m_apuRegPrev, 0xFF, sizeof(m_apuRegPrev));  // 異なる値で初期化
 	m_apuWriteMask = 0x0F;      // 初回は全レジスタ書き込み
 	m_apuWriteMaskPrev = 0x00;  // 前フレームは書き込みなし扱い
+}
+
+void rp_system::sendApuSilence() {
+	// Quick Silence コマンドを送信
+	// トラック切り替え時などに使用
+	FC_COM_BUF[0] = APU_MAGIC_SILENCE;
+	FC_COM_BUF[1] = APU_CHECK_SILENCE;
+	// $42-$4F は無視されるが、念のため0で埋める
+	for (int i = 2; i < FC_COM_BUF_SIZE; i++) {
+		FC_COM_BUF[i] = 0;
+	}
+}
+
+void rp_system::sendApuPerChannel(uint8_t channel, bool writeReg3) {
+	// Per-Channel Update コマンドを送信
+	// channel: 0=Pulse1, 1=Pulse2, 2=Triangle, 3=Noise
+	if (channel > 3) return;
+
+	uint8_t flags = writeReg3 ? 0x01 : 0x00;
+	FC_COM_BUF[0] = APU_MAGIC_PERCHAN | (channel & 0x03);
+	FC_COM_BUF[1] = APU_CHECK_PERCHAN | flags;
+
+	// チャンネルごとのレジスタマッピング
+	switch (channel) {
+		case 0:  // Pulse 1: $4000-$4003
+			FC_COM_BUF[2] = m_apuRegLatest[0x00];  // Duty/Vol
+			FC_COM_BUF[3] = m_apuRegLatest[0x01] & 0x7F;  // Sweep (HW sweep無効化)
+			FC_COM_BUF[4] = m_apuRegLatest[0x02];  // Freq Lo
+			FC_COM_BUF[5] = m_apuRegLatest[0x03];  // Freq Hi
+			break;
+		case 1:  // Pulse 2: $4004-$4007
+			FC_COM_BUF[2] = m_apuRegLatest[0x04];  // Duty/Vol
+			FC_COM_BUF[3] = m_apuRegLatest[0x05] & 0x7F;  // Sweep (HW sweep無効化)
+			FC_COM_BUF[4] = m_apuRegLatest[0x06];  // Freq Lo
+			FC_COM_BUF[5] = m_apuRegLatest[0x07];  // Freq Hi
+			break;
+		case 2:  // Triangle: $4008-$400B
+			FC_COM_BUF[2] = m_apuRegLatest[0x08];  // Linear Counter
+			FC_COM_BUF[3] = 0;  // $4009 unused
+			FC_COM_BUF[4] = m_apuRegLatest[0x0A];  // Freq Lo
+			FC_COM_BUF[5] = m_apuRegLatest[0x0B];  // Freq Hi
+			break;
+		case 3:  // Noise: $400C-$400F
+			FC_COM_BUF[2] = m_apuRegLatest[0x0C];  // Vol
+			FC_COM_BUF[3] = 0;  // $400D unused
+			FC_COM_BUF[4] = m_apuRegLatest[0x0E];  // Mode/Period
+			FC_COM_BUF[5] = m_apuRegLatest[0x0F];  // Length
+			break;
+	}
 }
 
 void rp_system::sendApuCommands() {
@@ -354,20 +457,20 @@ void rp_system::sendApuCommands() {
 	// 前回値を更新
 	memcpy(m_apuRegPrev, m_apuRegLatest, sizeof(m_apuRegPrev));
 
-	// FC_COM_BUF に APU データを固定順序で書き込み (16バイト全体を使用)
-	// マジックバイト: 0xA0 | (writeMask & 0x0F)
-	//   - 上位ニブル 0xA: APU コマンド識別
-	//   - 下位ニブル: 書き込みマスク (period変化時のみ1)
-	FC_COM_BUF[0]  = 0xA0 | writeMask;
-	FC_COM_BUF[1]  = m_apuRegLatest[0x0C];   // $400C: Noise Vol
+	// FC_COM_BUF に Full APU Update コマンドを書き込み (16バイト全体を使用)
+	// $40: マジックバイト (0xA0 | writeMask)
+	// $41: 検証バイト (0x40 | Noise Vol)
+	// $42-$4F: APU レジスタデータ
+	FC_COM_BUF[0]  = APU_MAGIC_FULL | writeMask;
+	FC_COM_BUF[1]  = APU_CHECK_FULL | (m_apuRegLatest[0x0C] & 0x3F);  // $400C: Noise Vol (検証付き)
 	FC_COM_BUF[2]  = m_apuRegLatest[0x0E];   // $400E: Noise Mode/Period
 	FC_COM_BUF[3]  = m_apuRegLatest[0x0F];   // $400F: Noise Length
 	FC_COM_BUF[4]  = m_apuRegLatest[0x00];   // $4000: Pulse1 Duty/Vol
-	FC_COM_BUF[5]  = m_apuRegLatest[0x01] & 0x7F;   // $4001: Pulse1 Sweep (bit7マスクでsweep無効化)
+	FC_COM_BUF[5]  = m_apuRegLatest[0x01] & 0x7F;   // $4001: Pulse1 Sweep (HW sweep無効化)
 	FC_COM_BUF[6]  = m_apuRegLatest[0x02];   // $4002: Pulse1 Freq Lo
 	FC_COM_BUF[7]  = m_apuRegLatest[0x03];   // $4003: Pulse1 Freq Hi
 	FC_COM_BUF[8]  = m_apuRegLatest[0x04];   // $4004: Pulse2 Duty/Vol
-	FC_COM_BUF[9]  = m_apuRegLatest[0x05] & 0x7F;   // $4005: Pulse2 Sweep (bit7マスクでsweep無効化)
+	FC_COM_BUF[9]  = m_apuRegLatest[0x05] & 0x7F;   // $4005: Pulse2 Sweep (HW sweep無効化)
 	FC_COM_BUF[10] = m_apuRegLatest[0x06];   // $4006: Pulse2 Freq Lo
 	FC_COM_BUF[11] = m_apuRegLatest[0x07];   // $4007: Pulse2 Freq Hi
 	FC_COM_BUF[12] = m_apuRegLatest[0x08];   // $4008: Triangle Linear
