@@ -219,10 +219,18 @@ function getStar(i: i32): Star {
 
 ## ライセンス
 
-ISC
+本プロジェクトは ISC ライセンスです。
 
 | ライブラリ | ライセンス | 用途 |
 |-----------|-----------|------|
 | [WASM-4](https://github.com/aduros/wasm4) | ISC | ランタイム仕様・API |
 | [ArduinoGL](https://github.com/fabio914/arduinogl) | MIT | 3D 描画 |
 | [wasm2c (wabt)](https://github.com/WebAssembly/wabt) | Apache 2.0 | WASM → C 変換 |
+
+### wasm4_carts_c（収録ゲーム）について
+
+`wasm4_carts_c/` に収録されている 137 本のゲームは **CC BY-NC-SA 4.0**（Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International）ライセンスです。本プロジェクト本体の ISC ライセンスとは異なります。
+
+- 商用利用は許可されていません
+- 再配布時は同じライセンスを適用する必要があります
+- 各ゲームの作者情報は同ディレクトリ内の `.md` ファイルを参照してください
