@@ -37,16 +37,22 @@ uv run ./scripts/game_selector.py   # サムネイル付き GUI でゲーム選�
 
 ### 自分でゲームを作る
 
-FC PICO への初回アップロード後は[初回セットアップ](#初回セットアップサウンド有効化)が必要です。
+C / AssemblyScript / Rust / Go / Zig でオリジナルゲームを開発できます。FC PICO がなくても Web ブラウザでプレビュー可能です。
 
 ```bash
 cd workspace
-./wfc new mygame --c    # C で新規プロジェクト作成（--as で AssemblyScript）
+./wfc new mygame --c    # C で新規プロジェクト作成（--as, --rust, --go, --zig も対応）
 cd mygame
 make                     # ビルド
-make watch               # ブラウザでプレビュー
+make watch               # Web ブラウザでプレビュー（ホットリロード対応）
 make upload              # FC PICO に転送
 ```
+
+`make watch` を実行するとブラウザが開き、コードを変更するたびに自動でリビルド・リロードされます。
+
+FC PICO への初回アップロード後は[初回セットアップ](#初回セットアップサウンド有効化)が必要です。
+
+各言語のサンプルゲーム（Snake、3D キューブ収集など）は [examples/](examples/) を参照してください。
 
 詳細は [cli/README.md](cli/README.md) を参照。
 

@@ -15,9 +15,12 @@
 
 ```bash
 cd myproject
-make                                # または npm run build
-make upload                         # または npm run upload
+make                                # ビルド
+make watch                          # Web ブラウザでプレビュー（ホットリロード対応）
+make upload                         # コンパイル + FC PICO に転送
 ```
+
+`make watch` を実行するとブラウザが開き、FC PICO がなくてもゲームを試せます。
 
 ### ゲームライブラリから選択
 

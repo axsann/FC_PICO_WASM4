@@ -4,20 +4,36 @@
 
 ## サンプル一覧
 
+### Snake（スネークゲーム）
+
+各言語で同じスネークゲームを実装したサンプルです。
+
 | ディレクトリ | 言語 | 説明 |
 |-------------|------|------|
-| `snake_as` | AssemblyScript | スネークゲーム (TypeScript風構文) |
-| `snake_c` | C | スネークゲーム (純粋なC) |
-| `snake_cpp` | C++ | スネークゲーム (C++) |
-| `snake_go` | Go (TinyGo) | スネークゲーム (Go言語) |
-| `snake_rust` | Rust | スネークゲーム (Rust) |
-| `snake_zig` | Zig | スネークゲーム (Zig) |
-| `cube_collect_3d_as` | AssemblyScript | 3Dキューブ収集ゲーム |
-| `cube_collect_3d_c` | C | 3Dキューブ収集ゲーム |
-| `cube_collect_3d_cpp` | C++ | 3Dキューブ収集ゲーム |
-| `cube_collect_3d_go` | Go (TinyGo) | 3Dキューブ収集ゲーム |
-| `cube_collect_3d_rust` | Rust | 3Dキューブ収集ゲーム |
-| `cube_collect_3d_zig` | Zig | 3Dキューブ収集ゲーム |
+| `snake_as` | AssemblyScript | TypeScript 風構文 |
+| `snake_c` | C | 純粋な C |
+| `snake_cpp` | C++ | C++ |
+| `snake_go` | Go (TinyGo) | Go 言語 |
+| `snake_rust` | Rust | Rust |
+| `snake_zig` | Zig | Zig |
+
+### 3D キューブ収集ゲーム
+
+FC PICO 拡張の 3D 描画 API（ArduinoGL）を使ったサンプルです。
+
+| ディレクトリ | 言語 | 説明 |
+|-------------|------|------|
+| `cube_collect_3d_as` | AssemblyScript | TypeScript 風構文 |
+| `cube_collect_3d_c` | C | 純粋な C |
+| `cube_collect_3d_go` | Go (TinyGo) | Go 言語 |
+| `cube_collect_3d_rust` | Rust | Rust |
+| `cube_collect_3d_zig` | Zig | Zig |
+
+### その他
+
+| ディレクトリ | 言語 | 説明 |
+|-------------|------|------|
+| `nsf_player_zig` | Zig | NSF（NES Sound Format）プレイヤー |
 
 ## ビルド方法
 
@@ -25,9 +41,12 @@
 
 ```bash
 cd snake_zig
-make
-make upload  # FC PICO に転送
+make                 # ビルド
+make watch           # Web ブラウザでプレビュー（ホットリロード対応）
+make upload          # FC PICO に転送
 ```
+
+`make watch` を実行するとブラウザが開き、FC PICO がなくてもゲームを試せます。
 
 ## 必要なツール
 
