@@ -85,6 +85,12 @@ function Install-WithChoco($package) {
     choco install $package -y
 }
 
+# Install with Scoop
+function Install-WithScoop($package) {
+    Write-Blue "  Installing $package via scoop..."
+    scoop install $package
+}
+
 Write-Blue "Checking required tools..."
 Write-Host ""
 
@@ -97,8 +103,9 @@ Write-Yellow "[Package Managers]"
 
 $hasWinget = Print-Status "winget" "winget" "--version"
 $hasChoco = Print-Status "Chocolatey" "choco" "--version"
+$hasScoop = Print-Status "Scoop" "scoop" "--version"
 
-if (-not $hasWinget -and -not $hasChoco) {
+if (-not $hasWinget -and -not $hasChoco -and -not $hasScoop) {
     $MissingTools += "package-manager"
 }
 
@@ -263,31 +270,64 @@ foreach ($tool in $MissingTools) {
             }
         }
         "binaryen" {
-            # binaryen is not in winget, use choco or manual
-            if ($hasChoco) {
-                Install-WithChoco "binaryen"
-            } else {
-                Write-Yellow "  Please install binaryen manually from:"
-                Write-Host "  https://github.com/WebAssembly/binaryen/releases"
+            # binaryen is not in winget or choco; download from GitHub Releases
+            Write-Blue "  Installing binaryen from GitHub Releases..."
+            $binaryenRelease = "https://api.github.com/repos/WebAssembly/binaryen/releases/latest"
+            try {
+                $release = Invoke-RestMethod -Uri $binaryenRelease
+                $asset = $release.assets | Where-Object { $_.name -match "x86_64-windows\.tar\.gz$" } | Select-Object -First 1
+                if ($asset) {
+                    $downloadPath = Join-Path $env:TEMP "binaryen.tar.gz"
+                    $extractPath = Join-Path $env:LOCALAPPDATA "binaryen"
+                    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $downloadPath
+                    if (Test-Path $extractPath) { Remove-Item $extractPath -Recurse -Force }
+                    New-Item -ItemType Directory -Path $extractPath -Force | Out-Null
+                    # Use Windows native tar (C:\Windows\System32\tar.exe)
+                    $winTar = Join-Path $env:SystemRoot "System32\tar.exe"
+                    if (Test-Path $winTar) {
+                        & $winTar -xzf "$downloadPath" -C "$extractPath"
+                    } else {
+                        tar -xzf "$downloadPath" -C "$extractPath"
+                    }
+                    # Find the extracted bin directory
+                    $binDir = Get-ChildItem $extractPath -Directory | Select-Object -First 1
+                    $binPath = Join-Path $binDir.FullName "bin"
+                    # Add to user PATH
+                    $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+                    if ($userPath -notlike "*$binPath*") {
+                        [System.Environment]::SetEnvironmentVariable("Path", "$userPath;$binPath", "User")
+                        $env:Path = "$env:Path;$binPath"
+                    }
+                    Remove-Item $downloadPath -Force
+                    Write-Green "  binaryen installed to $extractPath"
+                } else {
+                    Write-Yellow "  Could not find Windows release asset."
+                    Write-Host "  Please install manually from: https://github.com/WebAssembly/binaryen/releases"
+                }
+            } catch {
+                Write-Yellow "  Auto-install failed: $_"
+                Write-Host "  Please install manually from: https://github.com/WebAssembly/binaryen/releases"
             }
         }
         "arduino-cli" {
             if ($useWinget) {
-                Install-WithWinget "arduino-cli" "Arduino.Arduino-CLI"
+                Install-WithWinget "arduino-cli" "ArduinoSA.CLI"
             } else {
                 Install-WithChoco "arduino-cli"
             }
         }
         "llvm" {
-            if ($useWinget) {
+            if ($hasScoop) {
+                Install-WithScoop "llvm"
+            } elseif ($useWinget) {
                 Install-WithWinget "LLVM" "LLVM.LLVM"
             } else {
                 Install-WithChoco "llvm"
             }
         }
         "tinygo" {
-            if ($hasChoco) {
-                Install-WithChoco "tinygo"
+            if ($useWinget) {
+                Install-WithWinget "TinyGo" "tinygo-org.tinygo"
             } else {
                 Write-Yellow "  Please install TinyGo manually from:"
                 Write-Host "  https://tinygo.org/getting-started/install/windows/"
@@ -308,11 +348,35 @@ foreach ($tool in $MissingTools) {
             }
         }
         "uv" {
-            Write-Blue "  Installing uv..."
-            Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+            if ($useWinget) {
+                Install-WithWinget "uv" "astral-sh.uv"
+            } else {
+                Write-Blue "  Installing uv via pip..."
+                python -m pip install uv
+            }
         }
     }
 }
+
+# Ensure LLVM bin is in PATH (winget installer sometimes skips this)
+$llvmBin = "C:\Program Files\LLVM\bin"
+if ((Test-Path $llvmBin) -and -not (Test-Command "clang")) {
+    $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+    if ($machinePath -notlike "*$llvmBin*") {
+        Write-Blue "  Adding LLVM to system PATH..."
+        try {
+            [System.Environment]::SetEnvironmentVariable("Path", "$machinePath;$llvmBin", "Machine")
+            $env:Path = "$env:Path;$llvmBin"
+            Write-Green "  Added $llvmBin to PATH"
+        } catch {
+            Write-Yellow "  Could not add LLVM to system PATH (requires admin)."
+            Write-Host "  Manually add to PATH: $llvmBin"
+        }
+    }
+}
+
+# Refresh PATH after installations
+$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
 
 # Setup Arduino for Pico 2
 if (Test-Command "arduino-cli") {
